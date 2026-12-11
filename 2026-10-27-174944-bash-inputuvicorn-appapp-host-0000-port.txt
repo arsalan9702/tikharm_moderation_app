@@ -1,0 +1,1184 @@
+ ▐▛███▛█   Claude Code v2.1.310
+▝▜██████▀  Opus 5.5 · Claude Pro
+ ▝▝   ▝▝   ~/Projects/tikharm_moderation_app
+
+
+! uvicorn app:app --host 0.0.0.0 --port 8000                                    
+  ⎿  INFO:     Started server process [8199]
+     INFO:     Waiting for application startup.
+     ERROR:    Traceback (most recent call last):
+     … +21 lines (ctrl+o to expand)
+
+  Ran 3 shell commands (ctrl+o to expand)
+
+● The checkpoints are already in models/, and .env has the right paths. The
+  problem is that nothing reads .env: app.py only calls os.getenv, and uvicorn
+  doesn't load .env unless you tell it to. python-dotenv is already installed in
+  your venv, so you can pass the file to uvicorn:
+
+  fish
+  uvicorn app:app --host 0.0.0.0 --port 8000 --env-file .env
+
+  Run it from the project root, because the paths in .env are relative
+  (models/...).
+
+  If you'd rather not pass the flag every time, I can add load_dotenv(BASE_DIR /
+  ".env") near the top of app.py. That would also make the paths resolve from
+  the project folder, not from whatever folder you run it in.
+
+  One more thing: on the first start, load_models downloads the swin3d_t model
+  code from GitHub through torch.hub (pytorch/vision:v0.15.2), so it needs
+  network access that one time.
+
+✻ Baked for 19s · done Sunday 5:01 PM
+
+! uvicorn app:app --host 0.0.0.0 --port 8000 --env-file .env                    
+  ⎿  INFO:     Loading environment from '.env'
+     INFO:     Started server process [8475]
+     INFO:     Waiting for application startup.
+     … +36 lines (ctrl+o to expand)
+
+● Let me check the checkpoint files themselves.
+
+  Ran 2 shell commands (ctrl+o to expand)
+
+● models/best_swin3d_tikharm.pt is corrupted, and it can't be fixed. You'll need
+  a fresh copy.
+
+  What went wrong: At some point the file was treated as text and saved as
+  UTF-8. Every byte that isn't valid UTF-8 got replaced with the 3-byte
+  replacement character EF BF BD, and the file contains about 130 million of
+  them. You can see it right at the start: where a normal checkpoint has byte
+  0x80, this one has EF BF BD. The original bytes are gone, so there's nothing
+  to reconstruct from. That's why torch.load reports a broken zip archive.
+
+  The other two checkpoints, best_audio_cnn14.pth and
+  best_finetuned_32frames.pt, open as valid zip files and look fine.
+
+  How to fix it: Copy the Swin3D checkpoint again from wherever you trained it
+  or stored it, and use a binary-safe method:
+  - Google Drive or Colab: download the file directly, or use gdown.
+  - Server: use scp or rsync.
+  - Avoid: anything that might read it as text, such as an editor,
+    requests.get(...).text, a "raw" view in a web interface, or copying through
+    a notebook cell's output.
+
+  To check the new copy before starting the server:
+  fish
+  python -c "import zipfile;
+  zipfile.ZipFile('models/best_swin3d_tikharm.pt').testzip(); print('ok')"
+
+  The file size should also be different from now. The corrupted file is 605 MB,
+  which is larger than the original because each replaced byte grew to three
+  bytes.
+
+✻ Crunched for 28s · done Sunday 5:04 PM
+
+❯ the thing is, i accidentally opened it in vscode just now, is there any fix   
+  to it? like an undo or anything?                                              
+
+  Ran 1 shell command (ctrl+o to expand)
+
+● Unfortunately no, there's no undo. But I don't think VS Code caused this.
+
+  - Opening a file doesn't change it. VS Code only writes to the file if you
+    save it. If you closed the tab without saving, or it showed "file is binary"
+    and you never saved, the file on disk wasn't touched.
+  - The timestamps say the damage happened during the copy. The three
+    checkpoints were last written at 16:56:25, 16:56:27 and 16:56:38. The Swin3D
+    file sits in the middle of that 13-second window, so it was written along
+    with the others. A save from VS Code would have given it a later time.
+  - VS Code has no backup to restore. I checked its Local History folder and
+    there's no entry for this file. VS Code also skips large files like this one
+    (its limit is 256 KB by default).
+
+  So the copy was most likely bad from the start. It may have come through
+  something that handled it as text, or the original might already be bad.
+
+  You still need a fresh copy from the original source. Before you copy it
+  again, check that the original isn't corrupted too, with the same one-liner
+  run where the file lives:
+
+  fish
+  python -c "import zipfile;
+  zipfile.ZipFile('best_swin3d_tikharm.pt').testzip(); print('ok')"
+
+  A good copy should be smaller than the current 605 MB file. If the original
+  fails this check too, you'll have to retrain the model or save its weights
+  again.
+
+✻ Baked for 15s · done Sunday 5:06 PM
+
+❯ look now, i changed the file from a backup i had                              
+
+  Ran 1 shell command (ctrl+o to expand)
+
+● The backup is good:
+
+  - Size: 349 MB, down from the 605 MB corrupted copy.
+  - Integrity: testzip checks the stored CRC32 checksum of every part of the
+    archive, and they all pass. The file is byte-for-byte what PyTorch
+    originally saved. (A small number of EF BF BD sequences still show up, but
+    they're ordinary weight bytes that happen to match. The checksums rule out
+    corruption.)
+  - Loading: torch.load opens it fine. It contains model_state_dict with 185
+    entries, plus the epoch, optimizer state, scheduler state, val_acc and
+    train_loss.
+
+  You can start the server again:
+
+  fish
+  uvicorn app:app --host 0.0.0.0 --port 8000 --env-file .env
+
+  The pretrained deprecation warnings at startup are harmless. If there's still
+  an error, it'll probably come from load_state_dict, for example key names that
+  don't match the model. Paste it here and I'll take a look.
+
+✻ Baked for 15s · done Sunday 5:09 PM
+
+! uvicorn app:app --host 0.0.0.0 --port 8000 --env-file .env                    
+  ⎿  INFO:     Loading environment from '.env'
+     INFO:     Started server process [11448]
+     INFO:     Waiting for application startup.
+     … +33 lines (ctrl+o to expand)
+
+● The visual and audio models now load. The fusion checkpoint is saved
+  differently from what the code expects, so let me look inside it.
+
+  Ran 1 shell command (ctrl+o to expand)
+
+● The fusion checkpoint actually contains fine-tuned backbones plus the fusion
+  head, not just the head—so I need to load all three parts together or
+  predictions will be silently wrong. I'll update the loading logic to pull all
+  three, with a fallback to the old head-only layout if needed.
+
+● Update(app.py)
+  ⎿  Added 8 lines, removed 3 lines
+      191      else:
+      192          raise RuntimeError("FUSION_TYPE must be 'feature_mlp' 
+           or 'transformer'.")
+      193  
+      194 -    fusion_model.load_state_dict(                             
+      195 -        torch.load(FUSION_CKPT, map_location=DEVICE)          
+      196 -    )                                                         
+      194 +    fusion_ckpt = torch.load(FUSION_CKPT, map_location=DEVICE)
+      195 +    if "fusion_state_dict" in fusion_ckpt:                    
+      196 +        # End-to-end fine-tuned checkpoint: the fusion head wa
+          +s trained on the                                              
+      197 +        # fine-tuned backbones, so load those too instead of t
+          +he standalone ones.                                           
+      198 +        visual_model.load_state_dict(fusion_ckpt["visual_state
+          +_dict"])                                                      
+      199 +        audio_model.load_state_dict(fusion_ckpt["audio_state_d
+          +ict"])                                                        
+      200 +        fusion_ckpt = fusion_ckpt["fusion_state_dict"]        
+      201 +    fusion_model.load_state_dict(fusion_ckpt)                 
+      202      fusion_model.to(DEVICE).eval()
+      203  
+      204  
+
+  Ran 1 shell command (ctrl+o to expand)
+
+● I fixed the startup error. All three models now load: I ran load_models() from
+  app.py directly and it finished without errors. I haven't started the server
+  yet, so run it again:
+
+  fish
+  uvicorn app:app --host 0.0.0.0 --port 8000 --env-file .env
+
+  The cause: best_finetuned_32frames.pt doesn't contain just the fusion head.
+  It's from a run where the visual and audio models were fine-tuned along with
+  it, so it also holds their updated weights, which differ from the separate
+  checkpoint files. The fusion head only works correctly with those fine-tuned
+  versions.
+
+  The fix: In load_models in app.py, if the fusion file has that combined
+  layout, the visual and audio weights now come from it too, replacing the ones
+  loaded from the separate files. A fusion file containing only the head still
+  loads the old way. One side effect is that, with your current files,
+  VISUAL_CKPT and AUDIO_CKPT are still loaded at startup, but their weights get
+  replaced.
+
+  You're on CPU, not GPU: your .env sets DEVICE=cuda, but PyTorch can't see a
+  GPU, so the models loaded on CPU. That works, but scoring videos will be much
+  slower. If you have an NVIDIA GPU, check nvidia-smi and whether your installed
+  PyTorch build includes CUDA.
+
+✻ Crunched for 45s · done Sunday 5:10 PM
+
+! uvicorn app:app --host 0.0.0.0 --port 8000 --env-file .env                    
+  ⎿  Command did not complete within its 120s timeout and was moved to the
+     background (ID: byq60gq8l). Output is being written to:
+     /tmp/claude-1000/-home-arsalan-Projects-tikharm-moderation-app/318ff89b-085
+     2-47f3-b50e-0b7ab044764b/tasks/byq60gq8l.output. You will be notified when
+     it completes. To check interim output, use Read on that file path.
+
+❯ the app doesn;t do anything at all, it is just plain html                     
+
+  Ran 1 shell command (ctrl+o to expand)
+
+● Found it—app.py never serves the static/ folder, so style.css and app.js 404
+  and the upload button doesn't work. I'll add a mount for the static folder.
+
+  Ran 1 shell command (ctrl+o to expand)
+
+● Now I'll restart the server so it picks up the change, then check that the
+  files load:
+
+● Stop Task  ⎿  uvicorn app:app --host 0.0.0.0 --port 8000 --env-file .env · stopped
+
+  Ran 2 shell commands (ctrl+o to expand)
+
+● The page should work now. Refresh http://localhost:8000 (use Ctrl+Shift+R so
+  the browser doesn't reuse its cached copy).
+
+  The cause: app.py served index.html but never served the rest of the static/
+  folder. The page's style.css and app.js both returned 404, so you got bare
+  HTML with no styling and no JavaScript, and the upload button had nothing
+  behind it.
+
+  The fix: In app.py I added one import and one line that serves static/ at
+  /static. Then I stopped your server and started it again in the background.
+  The page, style.css and app.js now all return 200.
+
+  I haven't tested an actual video upload to /predict. Try one. It runs on CPU,
+  so expect it to take a while. If it errors, I can read the server log.
+
+✻ Sautéed for 34s · done Sunday 5:14 PM
+
+❯ /exit                                                                         
+
+❯ it isn't analyzing                                                            
+
+  Ran 1 shell command (ctrl+o to expand)
+
+● The upload reached the server and failed with a 500 error, but no traceback
+  was logged. So the endpoint must be catching the error. Let me look at the
+  prediction code.
+
+  Ran 1 shell command (ctrl+o to expand)
+
+● The error message is sent back to the browser but never logged. I'll make a
+  short test video and run the same code directly to see the actual error:
+
+  Ran 1 shell command (ctrl+o to expand)
+
+● The error is coming from the audio step—torchaudio needs the torchcodec
+  package to read audio, which isn't installed. Since ffmpeg already converts
+  the audio to a 16 kHz mono WAV, I'll switch to Python's built-in wave module
+  to read it, avoiding the extra dependency.
+
+  Ran 2 shell commands (ctrl+o to expand)
+
+● Prediction works now, for videos with and without an audio track. Next I'll
+  restart the server, which is still running the old code:
+
+  Ran 3 shell commands (ctrl+o to expand)
+
+● Background command "Restart the moderation server" failed with exit code 144
+
+● Analysis works now. I restarted the server with the fix, uploaded a test video
+  to /predict the same way the page does, and got back a full result with a
+  prediction, confidence and per-class probabilities. Refresh the page and try
+  your video.
+
+  The cause: The audio step read the WAV file with torchaudio.load. Your
+  torchaudio version needs a separate package, torchcodec, for that, and it
+  isn't installed. Every upload therefore failed. The app sent the error text
+  back to the page but didn't log it, so the terminal only showed 500 Internal 
+  Server Error.
+
+  The fix, in app.py:
+  - ffmpeg now writes the audio explicitly as 16 kHz mono 16-bit WAV, and the
+    app reads it with Python's built-in wave module. This removes the need for
+    torchaudio.load.
+  - I removed the torchaudio import, since nothing else used it.
+
+  I also tested a video with no audio track, and it works too. Each video takes
+  about 6 seconds on your CPU.
+
+  The test videos were a synthetic colour pattern with a beep, and the model
+  labelled them "Suicide" with 97% confidence. That's expected for input so
+  unlike anything it was trained on, so it says nothing about how accurate the
+  model is. Judge it on real videos.
+
+  The server is running in the background from this session, so it stops when
+  you exit Claude Code. Next time, start it yourself with the same uvicorn ... 
+  --env-file .env command.
+
+✻ Cogitated for 2m 26s · done Sunday 5:17 PM
+
+❯ can you look at the analysis results?                                         
+
+  Listed 1 directory (ctrl+o to expand)
+
+● I can't see your result. Your upload worked: the second POST /predict in the
+  log returned 200, and the first one was my test. But the app doesn't save or
+  log results. It sends them straight to your browser and deletes the uploaded
+  video right after, so I can't get to them.
+
+  You have two options:
+
+  1. Paste it here. Copy what the page shows (the prediction, confidence and the
+     four class percentages) or send a screenshot.
+  2. I add logging. I can make the server print each result to its log:
+     filename, prediction, confidence and probabilities. Then I can read your
+     results from the log after you upload. Only new uploads would be logged, so
+     you'd need to re-upload that video.
+
+  Which would you like?
+
+✻ Cooked for 9s · done Sunday 5:18 PM
+
+❯ ok, so the thing is, i have some samples of videos under folders as correct/  
+  and incorrect/ they contain inference samples which were correctly and        
+  incorrectly classified, for the correctly classified samples, the results are 
+  showing 100% confidence. is that ok? for the incorrectly classified ones, it  
+  does have some entropy                                                        
+
+  Searched for 1 pattern (ctrl+o to expand)
+
+● It's normal, though not quite as good as it looks. I couldn't find your
+  correct/ and incorrect/ folders on this machine, so this is based on what
+  you've described plus what I saw in testing.
+
+  Why it shows 100%
+  - Rounding. The page shows one decimal place, so anything from 99.95% up
+    displays as "100.0%". The model never actually outputs exactly 1.0.
+  - Fine-tuned networks are overconfident by nature. Training pushes the outputs
+    toward the extremes, and a large model like Swin3D that has been fine-tuned
+    end to end does this strongly. A confidence near 100% means the model is
+    very sure, not that it's right 100% of the time.
+
+  The pattern is a good sign: correct predictions are sharp, and wrong ones have
+  higher entropy. That means uncertainty does carry useful information.
+
+  A warning sign from my test: the meaningless test-pattern video got 97%
+  "Suicide". So the model can be very confident on input unlike anything it was
+  trained on, and a high score alone won't flag strange videos.
+
+  Questions to check:
+  1. Did these samples come from the training data? If the correct/ videos were
+     in the training or validation split, a near-100% score just means the model
+     has memorized them. Only held-out test videos tell you how it really
+     performs.
+  2. How confident are the wrong predictions? If they're mostly in the 50–80%
+     range, the app's HIGH / MODERATE / LOW labels are useful. If some wrong
+     ones still score above 90%, a high score can't be trusted.
+
+  If you want the percentages to mean something: apply temperature scaling. It
+  fits a single number on your validation set that adjusts the probabilities so
+  they match real accuracy. It doesn't change any predictions, only the
+  confidence values, and it's about a 10-line change in app.py once you've
+  fitted that number. Then a video at 90% confidence would be right about 90% of
+  the time.
+
+  If you copy the two folders into the project, I can run every video through
+  the model and tabulate confidence and entropy for correct versus incorrect.
+  That would show whether the HIGH / MODERATE / LOW cutoffs (80% and 50%) are in
+  the right places.
+
+✻ Worked for 16s · done Sunday 5:21 PM
+
+※ recap: You're getting the TikHarm moderation app working, and it now runs and analyzes videos; the current question is whether the near-100% confidence on correct samples is trustworthy. Next, copy your correct/ and incorrect/ folders into the project so I can compare their confidence scores. (disable recaps in /config)
+
+❯ letme move the notebook which extracted the videos, and you see whether they  
+  were from testing or training. the notebook is present in the root.           
+
+  Listed 1 directory, ran 1 shell command (ctrl+o to expand)
+
+● The samples were drawn from a "test" split. Let me check how that split was
+  built and how the sample videos were made.
+
+  Ran 3 shell commands (ctrl+o to expand)
+
+● They're test samples. That rules out memorization, but the notebook's own
+  numbers show a bigger problem: the model is just as confident when it's wrong.
+
+  Where the samples came from
+  - The notebook runs best_finetuned_32frames.pt on the test split of the Kaggle
+    dataset aryansraut/tikharm-data-32-frames: 790 videos, about 197 per class.
+  - Accuracy on that split is 87.5% (691 correct, 99 incorrect).
+  - Your 20 correct and 10 incorrect samples were picked at random from those
+    results with a fixed seed, so they weren't hand-picked to look good.
+  - One thing this notebook can't confirm: whether the test split was used to
+    choose the checkpoint during training (the "best" in the filename). If the
+    training notebook picked the best epoch on a separate validation split, the
+    test results are clean. If it picked on test, 87.5% is somewhat optimistic.
+    That would be worth checking in the training notebook.
+
+  Confidence (from the notebook's summary.csv output)
+
+  ┌────────────────┬─────────┬───────────────────┬──────────────────┐
+  │                │ ≥ 99.9% │     95–99.9%      │      < 95%       │
+  ├────────────────┼─────────┼───────────────────┼──────────────────┤
+  │ Correct (20)   │ 18      │ 1 (98.7%)         │ 1 (54.2%)        │
+  ├────────────────┼─────────┼───────────────────┼──────────────────┤
+  │ Incorrect (10) │ 6       │ 2 (97.5%, 99.87%) │ 2 (88.8%, 51.1%) │
+  └────────────────┴─────────┴───────────────────┴──────────────────┘
+
+  So 100% on the correct samples is expected, but 6 of the 10 wrong predictions 
+  also scored ≥ 99.9%. For example, a Harmful Content video was called Safe at
+  100%, and an Adult Content video was called Suicide at 100%. Only 2 of the 10
+  errors would show up as MODERATE in the app. So the app's HIGH label does not
+  mean a prediction is safe to trust: a HIGH result is still wrong about 1 time
+  in 8 overall.
+
+  The higher uncertainty you saw on the incorrect samples may partly come from
+  the sample videos themselves. The notebook rebuilt each video.mp4 from the 32
+  saved frames, and the app then re-encodes that video and picks frames again.
+  So the app's numbers won't exactly match the notebook's.
+
+  What I'd suggest
+  1. Temperature scaling, which I mentioned before, would bring these near-100%
+     values down to realistic levels. Fit it on a validation split, not on test.
+  2. Don't present HIGH as "certain" in the app. For moderation, a common
+     approach is to send anything that isn't confidently Safe to human review,
+     instead of trusting the top label.
+  3. The most common mistake is predicting Suicide: 5 of the 10 errors, and that
+     class's precision is the lowest at 0.85. Harmful Content is the class it
+     misses most often (75% recall).
+
+  I can add temperature scaling to app.py once you have a fitted value, or write
+  a notebook cell that fits it on the validation split.
+
+✻ Worked for 39s · done Sunday 5:27 PM
+
+※ recap: You're getting the TikHarm moderation app working and judging how reliable its results are; the app now analyzes videos, but the model is often 100% confident even when wrong. Next, decide whether I should add temperature scaling, fitted on your validation split. (disable recaps in /config)
+
+❯ for temperature scaling, will i need to retrain?                              
+
+● No, you don't need to retrain. Temperature scaling leaves the model's weights
+  alone and learns one number, T. At inference, the logits are divided by T
+  before the softmax. With T > 1 the probabilities spread out, and the top class
+  stays the same, so accuracy doesn't change. Only the confidence values do.
+
+  How it's fitted
+  1. Run the existing model once over a validation set and save the logits (the
+     raw outputs before softmax) and the true labels.
+  2. Find the T that minimizes cross-entropy on those saved logits. This takes
+     seconds, with no backbone involved.
+  3. Put T into app.py.
+
+  You can do step 1 in your inference notebook. It already loops over a dataset;
+  save logits before the softmax as well. Then:
+
+  logits = torch.cat(all_logits).float()        # [N, 4], collected before 
+  softmax
+  labels = torch.tensor(y_true)
+
+  log_t = torch.zeros(1, requires_grad=True)    # optimise log(T) so T stays 
+  positive
+  opt = torch.optim.LBFGS([log_t], lr=0.1, max_iter=200)
+  def closure():
+      opt.zero_grad()
+      loss = F.cross_entropy(logits / log_t.exp(), labels)
+      loss.backward()
+      return loss
+  opt.step(closure)
+  print("T =", log_t.exp().item())
+
+  Which data to use matters:
+  - Not training data. The model fits that data almost perfectly, so the fitted
+    T would come out close to 1 and fix nothing.
+  - A validation split is ideal, if the dataset has one. Your notebook only
+    looked for test, so check for a val folder next to it.
+  - If there's only train/test: split the 790 test videos in half with a fixed
+    seed. Fit T on one half and report accuracy and calibration on the other
+    half. Fitting and reporting on the same videos would overstate how well it
+    works.
+
+  Adding it to the app is two lines: read TEMPERATURE from .env (default 1.0),
+  and change the softmax in predict to torch.softmax(logits / TEMPERATURE, 
+  dim=1).
+
+  Given how many mistakes score 100%, expect T to land somewhere around 2–5.
+  That will spread out many of the 99.9% values, but it won't make every wrong
+  prediction look uncertain. Some of those mistakes are confidently wrong, and
+  no calibration can separate those from correct ones.
+
+  I can add the TEMPERATURE setting to app.py now so it's ready when you have
+  the number.
+
+✻ Sautéed for 15s · done Sunday 5:33 PM
+
+❯ yea do it.                                                                    
+
+  Searched for 1 pattern, ran 1 shell command (ctrl+o to expand)
+● Now a quick check that the setting works, comparing T=1 with T=3 on the test
+  video:
+
+  Ran 1 shell command (ctrl+o to expand)
+
+● It works. I'll restart the server so it uses the new code:
+
+  Ran 3 shell commands (ctrl+o to expand)
+
+● Background command "Start the moderation server with the fix" failed with exit
+code 144
+
+● Temperature scaling is now built into the app and works. It's set to
+  TEMPERATURE=1.0, which means it's off, so the app behaves exactly as before
+  until you put in a fitted value.
+
+  What changed
+  - app.py: reads TEMPERATURE from the environment and divides the logits by it
+    before the softmax. The result sent to the page now includes "temperature",
+    so you can see which value produced it.
+  - .env and .env.example: each has a new TEMPERATURE=1.0 line.
+
+  Check: on the test video, the predicted class stays the same at both settings
+  and only the confidence changes:
+
+  ┌─────┬────────────┬────────────┬──────────┐
+  │  T  │ Prediction │ Confidence │  Level   │
+  ├─────┼────────────┼────────────┼──────────┤
+  │ 1.0 │ Suicide    │ 97.4%      │ HIGH     │
+  ├─────┼────────────┼────────────┼──────────┤
+  │ 3.0 │ Suicide    │ 65.0%      │ MODERATE │
+  └─────┴────────────┴────────────┴──────────┘
+
+  I restarted the server and it's running at http://localhost:8000.
+
+  Once you've fitted T with the notebook code from before, set TEMPERATURE in
+  .env to that value and restart the server. The HIGH / MODERATE cutoffs (80%
+  and 50%) don't need to change; after calibration they'll actually mean that
+  the model is right about that often.
+
+✻ Sautéed for 1m 9s · done Sunday 5:36 PM
+
+※ recap: You're getting the TikHarm moderation app working with trustworthy confidence scores, and it now runs at localhost:8000 with temperature scaling built in but switched off. Next, fit T in your notebook on a validation split, then set TEMPERATURE in .env and restart the server. (disable recaps in /config)
+
+❯ give me the exact cell to replace pls                                         
+
+  Ran 1 shell command (ctrl+o to expand)
+
+● Replace cell 17 (the "Inference on the full test split" cell, which starts
+  with infer_loader = DataLoader() with the version below. The only changes are
+  that it keeps the raw logits and moves the loop into a function the next cell
+  can reuse. Everything later in the notebook (probs, y_pred, conf, y_true)
+  works the same as before.
+
+  USE_AMP = torch.cuda.is_available()
+
+
+  def run_inference(dataset, desc="Inference"):
+      loader = DataLoader(
+          dataset,
+          batch_size=BATCH_SIZE,
+          shuffle=False,                 # keeps predictions aligned with 
+  dataset.samples
+          num_workers=NUM_WORKERS,
+          pin_memory=torch.cuda.is_available(),
+      )
+      out = []
+      with torch.no_grad():
+          for videos, audios, _ in tqdm(loader, desc=desc):
+              videos = videos.to(device, non_blocking=True)
+              audios = audios.to(device, non_blocking=True)
+              with torch.autocast("cuda", dtype=torch.float16, enabled=USE_AMP):
+                  logits = fusion_model(get_visual_features(videos),
+  get_audio_features(audios))
+              out.append(logits.float().cpu())
+      logits = torch.cat(out)
+      assert torch.isfinite(logits).all(), "Non-finite logits. Set USE_AMP = 
+  False and re-run this cell."
+      return logits
+
+
+  test_logits = run_inference(test_dataset, "Inference (test)")
+  probs = F.softmax(test_logits, dim=1).numpy()
+
+  y_pred = probs.argmax(1)
+  conf = probs.max(1)
+  y_true = np.array([s[2] for s in test_dataset.samples])
+
+  from sklearn.metrics import accuracy_score, balanced_accuracy_score,
+  classification_report, confusion_matrix
+
+  print(f"Accuracy:          {accuracy_score(y_true, y_pred):.4f}")
+  print(f"Balanced accuracy: {balanced_accuracy_score(y_true, y_pred):.4f}")
+  print(f"Correct: {(y_pred == y_true).sum()} | Incorrect: {(y_pred !=
+  y_true).sum()}")
+  print()
+  print(classification_report(y_true, y_pred, target_names=CLASSES, digits=4))
+  print("Confusion matrix (rows = true, cols = predicted):")
+  print(pd.DataFrame(confusion_matrix(y_true, y_pred), index=CLASSES,
+  columns=CLASSES))
+
+  Then add a new cell right after it to fit T. If the dataset has a validation
+  split, the cell fits T there and checks the result on test. If it doesn't, it
+  splits the test set in half by class, fits T on one half and reports on the
+  other:
+
+  # ---- Temperature scaling ----
+  def fit_temperature(logits, labels):
+      log_t = torch.zeros(1, requires_grad=True)          # optimise log(T) so T
+  stays positive
+      opt = torch.optim.LBFGS([log_t], lr=0.1, max_iter=200)
+      def closure():
+          opt.zero_grad()
+          loss = F.cross_entropy(logits / log_t.exp(), labels)
+          loss.backward()
+          return loss
+      opt.step(closure)
+      return log_t.exp().item()
+
+
+  def ece(logits, labels, n_bins=15):
+      p = F.softmax(logits, dim=1)
+      c, pred = p.max(1)
+      acc = (pred == labels).float()
+      edges = torch.linspace(0, 1, n_bins + 1)
+      total = 0.0
+      for lo, hi in zip(edges[:-1], edges[1:]):
+          m = (c > lo) & (c <= hi)
+          if m.any():
+              total += m.float().mean().item() * abs(acc[m].mean().item() -
+  c[m].mean().item())
+      return total
+
+
+  def report(name, logits, labels, t):
+      for label, tt in (("before", 1.0), ("after ", t)):
+          z = logits / tt
+          c = F.softmax(z, dim=1).max(1).values
+          wrong = z.argmax(1) != labels
+          print(f"{name} {label}: NLL {F.cross_entropy(z, labels).item():.4f} |
+  ECE {ece(z, labels):.4f} | "
+                f"mean conf {c.mean().item():.3f} | wrong with conf >= 0.8: "
+                f"{int((c[wrong] >= 0.8).sum())}/{int(wrong.sum())}")
+
+
+  y_true_t = torch.tensor(y_true)
+  val_split = next((s for s in ("val", "valid", "validation")
+                    if os.path.isdir(os.path.join(VISUAL_ROOT, s))), None)
+
+  if val_split:
+      val_dataset = FusionDataset(VISUAL_ROOT, AUDIO_ROOT, val_split,
+  NUM_FRAMES, MAX_AUDIO)
+      print(f"Fitting on '{val_split}' split ({len(val_dataset)} samples),
+  evaluating on test")
+      val_logits = run_inference(val_dataset, f"Inference ({val_split})")
+      val_labels = torch.tensor([s[2] for s in val_dataset.samples])
+      fit_logits, fit_labels = val_logits, val_labels
+      eval_logits, eval_labels = test_logits, y_true_t
+  else:
+      from sklearn.model_selection import train_test_split
+      print("No validation split found: fitting on half of test, evaluating on 
+  the other half")
+      fit_idx, eval_idx = train_test_split(np.arange(len(y_true)),
+  test_size=0.5,
+                                           stratify=y_true, random_state=42)
+      fit_logits, fit_labels = test_logits[fit_idx], y_true_t[fit_idx]
+      eval_logits, eval_labels = test_logits[eval_idx], y_true_t[eval_idx]
+
+  TEMPERATURE = fit_temperature(fit_logits, fit_labels)
+  print(f"\nTEMPERATURE = {TEMPERATURE:.4f}\n")
+  report("fit ", fit_logits, fit_labels, TEMPERATURE)
+  report("eval", eval_logits, eval_labels, TEMPERATURE)
+
+  How to read the output:
+  - TEMPERATURE = …: put this number in your app's .env as TEMPERATURE=…, then
+    restart the server.
+  - Check the eval lines, not the fit lines. ECE (calibration error) and NLL
+    should both go down after scaling. "Wrong with conf ≥ 0.8" shows how many
+    mistakes would still be labelled HIGH in the app.
+  - Accuracy doesn't change, because dividing by T never changes which class
+    wins.
+
+  If the cell prints "No validation split found", the half of the test set used
+  for fitting has been used for tuning. Report final accuracy and calibration on
+  the other half only, or note this if you quote results on the full test set.
+
+✻ Cooked for 28s · done Sunday 5:43 PM
+
+※ recap: You're getting the TikHarm moderation app working with realistic confidence scores, and the app now supports temperature scaling. Next, run the two notebook cells I gave you, then set the printed TEMPERATURE value in .env and restart the server.
+
+❯ look at the notebook, i put in the updated one                                
+
+  Ran 1 shell command (ctrl+o to expand)
+
+● The calibration worked well. I'll put the fitted value into the app and
+  restart the server:
+
+  Ran 3 shell commands (ctrl+o to expand)
+
+● Background command "Start the server with the temperature setting" failed with
+exit code 144
+
+● Calibration made the confidence scores much more trustworthy. Your dataset has
+  a val split (396 videos), so the notebook fitted T on it and checked the
+  result on all 790 test videos, which weren't used for fitting. T = 3.30, in
+  line with the 2–5 I expected.
+
+  Results on the test set:
+
+  ┌────────────────────────────────┬──────────────┬───────────────────┐
+  │                                │ Before (T=1) │  After (T=3.30)   │
+  ├────────────────────────────────┼──────────────┼───────────────────┤
+  │ Calibration error (ECE)        │ 11.2%        │ 3.7%              │
+  ├────────────────────────────────┼──────────────┼───────────────────┤
+  │ NLL (cross-entropy)            │ 1.00         │ 0.41              │
+  ├────────────────────────────────┼──────────────┼───────────────────┤
+  │ Average confidence             │ 98.3%        │ 90.7%             │
+  ├────────────────────────────────┼──────────────┼───────────────────┤
+  │ Mistakes shown as HIGH (≥ 80%) │ 86 / 99      │ 47 / 99           │
+  ├────────────────────────────────┼──────────────┼───────────────────┤
+  │ Accuracy                       │ 87.5%        │ 87.5% (unchanged) │
+  └────────────────────────────────┴──────────────┴───────────────────┘
+
+  - ECE dropped about 3×. Before, the model claimed 98% confidence while being
+    right 87.5% of the time. Now average confidence (90.7%) is close to actual
+    accuracy.
+  - The validation and test numbers agree. On validation, ECE went from 9.6% to
+    2.8%, and the test improvement was similar, so T generalizes beyond the
+    videos it was fitted on.
+  - Twice as many mistakes are now visible. 52 of the 99 errors now show as
+    MODERATE or LOW instead of HIGH.
+
+  What's still a limitation: 47 of the 99 mistakes still score ≥ 80%.
+  Calibration can't flag those, because the model gets those videos confidently
+  wrong. If moderation decisions depend on this, sending MODERATE/LOW results,
+  and anything that isn't confidently Safe, to human review is still a good
+  idea. The pattern from before also holds: most errors are Harmful Content
+  being labelled something else.
+
+  Applied to the app:
+  - .env: now has TEMPERATURE=3.3017, with a comment noting it was fitted on the
+    val split.
+  - Server: I restarted it. The test video that was 97.4% HIGH now comes back as
+    61.5% MODERATE, with the same predicted class.
+
+  Since the checkpoint was probably also selected on val, the test set is still
+  clean. So you can report 87.5% accuracy and 3.7% ECE on test as fair held-out
+  numbers.
+
+✻ Sautéed for 42s · done Sunday 6:09 PM
+
+❯ write a report.md for this finding                                            
+
+● Write(report.md)
+  ⎿  Wrote 142 lines to report.md
+       1 # TikHarm Moderation Model: Confidence Calibration Report
+       3 ## Summary
+       4 
+       5 The fine-tuned multimodal model (Swin3D-T video + CNN14 audio + 
+       6 `best_finetuned_32frames.pt`) reaches **87.5% accuracy** on the 
+         held-out test split, but its raw
+         as 98.3% and most mistakes were
+       8 reported at ≥ 99.9%.
+       9 
+         n split, cuts the expected
+     … +180 lines (ctrl+o to expand)
+
+● I wrote the report to report.md in the project root. Every number in it comes
+  from your notebook's outputs or from the runs in this session.
+
+  It covers:
+  - The setup: the model, the checkpoint, the dataset and which splits were
+    used.
+  - Test-set performance: per-class scores and the confusion matrix. Harmful
+    Content is the weakest class, and Suicide is predicted too often (33 false
+    positives).
+  - The overconfidence finding: the 30 demo samples and the full test set, where
+    86 of 99 mistakes were labelled HIGH.
+  - The method: how temperature scaling works, and why it can't change any
+    prediction.
+  - The results: before and after for val and test, with test ECE going from
+    11.2% to 3.7% at T = 3.3017.
+  - The deployment: how the app uses TEMPERATURE.
+  - Limitations: 47 mistakes are still HIGH, unfamiliar videos aren't detected,
+    the checkpoint was probably chosen on val, and the app's input pipeline
+    differs slightly from the notebook's.
+  - Recommendations: human review, improving Harmful Content, Suicide false
+    positives, and re-fitting T after retraining.
+
+  The note that the checkpoint was probably selected on val is an assumption I
+  couldn't check from this notebook. If the training notebook selected it on a
+  different split, remove that line.
+
+✻ Crunched for 35s · done Sunday 6:11 PM
+
+❯ can we run some automation, such that it runs the videos and you make a table 
+  for it? i mean run the inference via the app, not by loading the model        
+
+  Listed 1 directory, ran 1 shell command (ctrl+o to expand)
+
+● Found the 30 demo videos in demo_samples/ on the Desktop along with
+  summary.csv. Now I'll write a script that uploads each one to the app's
+  /predict endpoint, like the web page does, and compare those results against
+  the notebook's in a table.
+
+  Ran 1 shell command (ctrl+o to expand)
+
+● Write(eval_samples.py)
+  ⎿  Wrote 157 lines to eval_samples.py
+      1 """Run the exported demo samples through the running app's /predi
+        ct endpoint.
+      3 Usage:
+      4     python eval_samples.py /path/to/demo_samples [--url http://lo
+        calhost:8000] [--out eval_results]
+      6 Expects demo_samples/{correct,incorrect}/<folder>/video.mp4 and d
+        emo_samples/summary.csv as
+      7 written by the inference notebook. Writes <out>.csv and <out>.md 
+      8 predictions with the notebook's.
+      9 """
+     … +176 lines (ctrl+o to expand)
+
+  Ran 2 shell commands (ctrl+o to expand)
+
+● I ran all 30 demo videos through the running app. Each one was uploaded to
+  /predict the same way the web page does it, with no direct model loading, and
+  all 30 requests succeeded at about 7 seconds each.
+
+  ┌──────────┬────────┬────────┬─────────┬─────┬─────────┬─────┬───────────┐
+  │          │ Sample │ App co │ Agrees  │ HIG │ MODERAT │     │ Mean conf │
+  │  Group   │   s    │ rrect  │ with no │  H  │    E    │ LOW │  idence   │
+  │          │        │        │ tebook  │     │         │     │           │
+  ├──────────┼────────┼────────┼─────────┼─────┼─────────┼─────┼───────────┤
+  │ correct  │ 20     │ 19     │ 19      │ 18  │ 2       │ 0   │ 92.3%     │
+  ├──────────┼────────┼────────┼─────────┼─────┼─────────┼─────┼───────────┤
+  │ incorrec │ 10     │ 1      │ 8       │ 7   │ 1       │ 2   │ 81.9%     │
+  │ t        │        │        │         │     │         │     │           │
+  ├──────────┼────────┼────────┼─────────┼─────┼─────────┼─────┼───────────┤
+  │ all      │ 30     │ 20     │ 27      │ 25  │ 3       │ 2   │ 88.8%     │
+  └──────────┴────────┴────────┴─────────┴─────┴─────────┴─────┴───────────┘
+
+  Calibration is working. The correct samples dropped from about 100% to 89–97%.
+  The app now uses T = 3.30, while the notebook's numbers are uncalibrated.
+
+  Seven of the 10 mistakes are still HIGH. Examples:
+  - Harmful Content → Safe at 90–94%
+  - Safe → Suicide at 93.6%
+  - Suicide → Safe at 93.5%
+
+  That matches the report: about half the errors stay confidently wrong.
+
+  The app disagrees with the notebook on 3 videos:
+
+  ┌─────┬────────────────┬───────────────────┬─────────────────────────────┐
+  │  #  │      True      │     Notebook      │             App             │
+  ├─────┼────────────────┼───────────────────┼─────────────────────────────┤
+  │ 1   │ Adult Content  │ Adult Content     │ Harmful Content 63.1%       │
+  │     │                │ 98.7%             │ MODERATE                    │
+  ├─────┼────────────────┼───────────────────┼─────────────────────────────┤
+  │ 27  │ Harmful        │ Adult Content     │ Suicide 42.1% LOW           │
+  │     │ Content        │ 100%              │                             │
+  ├─────┼────────────────┼───────────────────┼─────────────────────────────┤
+  │ 30  │ Harmful        │ Safe 51.0%        │ Harmful Content 49.8% LOW   │
+  │     │ Content        │                   │                             │
+  └─────┴────────────────┴───────────────────┴─────────────────────────────┘
+
+  Temperature can't cause these, because it never changes which class wins. They
+  come from the inputs being different. The notebook classified the original
+  extracted frames and WAV audio. The app received a video.mp4 that the notebook
+  rebuilt from those 32 frames, with H.264 video and AAC audio (both lossy).
+  The app then re-extracts frames at 10 fps and picks 32 again. So these samples
+  test the app's pipeline on a re-encoded copy, not on the exact inputs the
+  notebook used. Agreement on 27 of 30 is reasonable given that, though #27
+  shows the model's prediction can flip between classes on small input
+  differences.
+
+  Files created in the project root:
+  - eval_samples.py: the automation script. It uses only the Python standard
+    library and requires the server to be running. To run it again (for example
+    after changing TEMPERATURE):
+  fish
+  .venv/bin/python eval_samples.py
+  ~/Desktop/Multimodal_Major_Project/notebooks/inference/demo_samples
+    Add --url to point at another server, or --out to choose the output file
+    names.
+  - eval_results.md: the summary table plus all 30 rows (true label, notebook
+    prediction and confidence, app prediction, confidence, level, entropy, and
+    whether they match).
+  - eval_results.csv: the same data plus all four class probabilities, for
+    spreadsheets.
+
+  I can add these results as a section in report.md.
+
+✻ Baked for 4m 25s · done Sunday 6:17 PM
+
+❯ yes, add evrything we did today in report.md                                  
+
+● Update(report.md)
+  ⎿  Added 35 lines
+      11  calibration error on test from **11.2% to 3.7%** without changi
+          ng any prediction. The value is now
+      12  applied in the moderation app.
+      13  
+      14 +The app itself also had to be fixed before it could run at all:
+         + environment loading, a corrupted                              
+      15 +checkpoint, a checkpoint-format mismatch, missing static files 
+         +and a broken audio loader. After the                           
+      16 +fixes, all 30 demo samples from the test split were run end to 
+         +end through the app's `/predict`                               
+      17 +endpoint. The app agreed with the notebook's prediction on 27 o
+         +f 30, and with calibration the                                 
+      18 +correct samples now score 89–97% instead of about 100%.        
+      19 +                                                               
+      20 +Contents:                                                      
+      21 +1. [App setup and fixes](#app-setup-and-fixes)                 
+      22 +2. [Setup](#setup) and [test-set performance](#test-set-perform
+         +ance)                                                          
+      23 +3. [Overconfidence finding](#finding-the-raw-confidence-scores-
+         +were-not-trustworthy),                                         
+      24 +   [method](#method-temperature-scaling) and [results](#results
+         +)                                                              
+      25 +4. [Deployment](#deployment)                                   
+      26 +5. [End-to-end evaluation through the app](#end-to-end-evaluati
+         +on-through-the-app)                                            
+      27 +6. [Limitations](#limitations) and [recommendations](#recommend
+         +ations)                                                        
+      28 +                                                               
+      29 +## App setup and fixes                                         
+      30 +                                                               
+      31 +These are the problems found while getting the FastAPI moderati
+         +on app (`app.py`) running locally                              
+      32 +on 2026-10-25, in the order they appeared.                     
+      33 +                                                               
+      34 +| # | Symptom | Cause | Fix |                                  
+      35 +|---|---|---|---|                                              
+      36 +| 1 | Startup failed: `visual checkpoint not found. Set the VIS
+         +UAL_CKPT environment variable.` | `app.py` reads checkpoint pat
+         +hs with `os.getenv`, but nothing loaded `.env`. | Start the ser
+         +ver with `uvicorn app:app --host 0.0.0.0 --port 8000 --env-file
+         + .env`. |                                                      
+      37 +| 2 | Startup failed: `PytorchStreamReader failed reading zip a
+         +rchive` | `models/best_swin3d_tikharm.pt` had been saved throug
+         +h a text (UTF-8) conversion during copying: about 130 million b
+         +ytes were replaced with `EF BF BD`, and the file grew to 605 MB
+         +. The damage can't be undone. | Replaced it with a good backup 
+         +(349 MB), confirmed with a zip CRC check and a test `torch.load
+         +`. |                                                           
+      38 +| 3 | Startup failed: `Missing key(s) … network.0.weight … Unex
+         +pected key(s) … visual_state_dict` | `best_finetuned_32frames.p
+         +t` is an end-to-end fine-tuned checkpoint containing visual, au
+         +dio and fusion weights, not just the fusion head. Its backbone 
+         +weights differ from the standalone checkpoints. | `load_models`
+         + now detects this format and loads all three parts from it, so 
+         +the fusion head is paired with the backbones it was trained wit
+         +h. A head-only fusion file still loads the old way. |          
+      39 +| 4 | The page showed plain HTML and the upload button did noth
+         +ing. | `/static/style.css` and `/static/app.js` returned 404 be
+         +cause the `static/` folder was never served. | Added `app.mount
+         +("/static", StaticFiles(directory=STATIC_DIR), name="static")`.
+         + |                                                             
+      40 +| 5 | Analysis failed with HTTP 500 and nothing in the server l
+         +og. | `torchaudio.load` in the installed torchaudio version req
+         +uires the optional `torchcodec` package. The endpoint returned 
+         +the error to the browser without logging it. | ffmpeg now write
+         +s 16 kHz mono 16-bit PCM WAV, which is read with Python's `wave
+         +` module; the unused `torchaudio` import was removed. Tested on
+         + videos with and without an audio track. |                     
+      41 +| 6 | Confidence near 100% on almost every prediction, includin
+         +g wrong ones. | The model is overconfident (see below). | Added
+         + a `TEMPERATURE` setting and set it to 3.3017. |               
+      42 +                                                               
+      43 +Other notes:                                                   
+      44 +- **CPU only.** `.env` sets `DEVICE=cuda`, but PyTorch can't se
+         +e a GPU on this machine, so the app                            
+      45 +  runs on CPU at about 7 seconds per video.                    
+      46 +- **First start downloads code.** On first start the app downlo
+         +ads the `swin3d_t` model code from                             
+      47 +  GitHub through `torch.hub` (`pytorch/vision:v0.15.2`); later 
+         +starts use the local cache.                                    
+      48 +                                                               
+      49  ## Setup
+      50  
+      51  | Item | Value |
+
+● Update(report.md)
+  ⎿  Added 40 lines
+      152  The app's confidence bands are unchanged: `HIGH` ≥ 80%, `MODER
+           ATE` ≥ 50%, `LOW` < 50%. After
+      153  calibration these bands roughly reflect how often predictions 
+           are actually correct.
+      154  
+      155 +## End-to-end evaluation through the app                      
+      156 +                                                              
+      157 +To check the deployed pipeline rather than the notebook, `eval
+          +_samples.py` uploads each of the                              
+      158 +30 demo samples to the running app's `/predict` endpoint, the 
+          +same way the web page does. It then                           
+      159 +compares the app's results with the notebook's `summary.csv`. 
+          +All 30 requests succeeded, taking                             
+      160 +about 7 seconds each on CPU, with `TEMPERATURE=3.3017`.       
+      161 +                                                              
+      162 +```fish                                                       
+      163 +.venv/bin/python eval_samples.py ~/Desktop/Multimodal_Major_Pr
+          +oject/notebooks/inference/demo_samples                        
+      164 +```                                                           
+      165 +                                                              
+      166 +The full per-sample table is in `eval_results.md`, and `eval_r
+          +esults.csv` adds all four class                               
+      167 +probabilities.                                                
+      168 +                                                              
+      169 +| Group | Samples | App correct | Agrees with notebook | HIGH 
+          +| MODERATE | LOW | Mean app confidence |                      
+      170 +|---|---|---|---|---|---|---|---|                             
+      171 +| correct | 20 | 19 | 19 | 18 | 2 | 0 | 92.3% |               
+      172 +| incorrect | 10 | 1 | 8 | 7 | 1 | 2 | 81.9% |                
+      173 +| all | 30 | 20 | 27 | 25 | 3 | 2 | 88.8% |                   
+      174 +                                                              
+      175 +- **Calibration works in the app.** Correctly classified sampl
+          +es now score 89–97% instead of about                          
+      176 +  100% in the notebook. Two of them (63.1% and 66.5%) fall int
+          +o `MODERATE`.                                                 
+      177 +- **Most mistakes are still `HIGH`.** 7 of the 10 incorrect sa
+          +mples are reported at ≥ 89%, for                              
+      178 +  example Harmful Content → Safe (90–94%), Safe → Suicide (93.
+          +6%) and Suicide → Safe (93.5%).                               
+      179 +  This matches the test-set finding that about half of all err
+          +ors stay confidently wrong after                              
+      180 +  calibration.                                                
+      181 +- **The app and the notebook disagree on 3 of the 30 samples:*
+          +*                                                             
+      182 +                                                              
+      183 +  | # | True | Notebook | App |                               
+      184 +  |---|---|---|---|                                           
+      185 +  | 1 | Adult Content | Adult Content 98.7% | Harmful Content 
+          +63.1% MODERATE |                                              
+      186 +  | 27 | Harmful Content | Adult Content 100% | Suicide 42.1% 
+          +LOW |                                                         
+      187 +  | 30 | Harmful Content | Safe 51.0% | Harmful Content 49.8% 
+          +LOW |                                                         
+      188 +                                                              
+      189 +  Temperature scaling can't cause these differences, because i
+          +t never changes which class wins.                             
+      190 +  They come from the inputs. The notebook classified the origi
+          +nal extracted frames and WAV audio.                           
+      191 +  The app received a `video.mp4` that the notebook rebuilt fro
+          +m those 32 frames using lossy H.264                           
+      192 +  video and AAC audio, then extracted frames again at 10 fps a
+          +nd picked 32. Sample 27 shows that                            
+      193 +  small input differences can flip a prediction to another cla
+          +ss.                                                           
+      194 +                                                              
+      195  ## Limitations
+      196  
+      197  - **47 of 99 errors are still `HIGH`.** Calibration fixes over
+           confidence on average, but it can't
+
+● Update(report.md)  ⎿  Added 6 lines, removed 3 lines
+      201    the training data; the synthetic test-pattern video still sc
+           ores 61.5% Suicide after scaling.
+      202  - **The checkpoint was probably also selected on `val`.** This
+            doesn't affect the test numbers,
+      203    which stay held out, but the val-split figures above are sli
+           ghtly optimistic.
+      204 -- **App inputs differ slightly from the notebook's.** The app 
+          -extracts frames and audio from a                              
+      205 -  re-encoded video with ffmpeg, while the notebook reads pre-e
+          -xtracted frames. Confidence values                            
+      206 -  for the same clip can therefore differ a little between the 
+          -two.                                                          
+      204 +- **App inputs differ from the notebook's.** The app extracts 
+          +frames and audio from a re-encoded                            
+      205 +  video with ffmpeg, while the notebook reads pre-extracted fr
+          +ames. On the 30 demo samples this                             
+      206 +  changed the predicted class 3 times, so the app's behaviour 
+          +on real uploads may differ from the                           
+      207 +  test-set numbers above.                                     
+      208 +- **The end-to-end check is small.** 30 samples are enough to 
+          +check that the app works and agrees                           
+      209 +  with the notebook, but too few to measure the app's accuracy
+          + or calibration on their own.                                 
+      210  
+      211  ## Recommendations
+      212  
+
+● Update(report.md)
+  ⎿  Added 8 lines
+      218     decision threshold or class weighting should be reviewed, c
+           onsidering the cost of each error
+      219     type.
+      220  4. **Re-fit T whenever the model is retrained.** The value is 
+           specific to this checkpoint.
+      221 +5. **Evaluate the app on original videos.** Run `eval_samples.
+          +py`, or a version that covers the                             
+      222 +   full test split, on the original TikTok videos rather than 
+          +reconstructed ones, to measure the                            
+      223 +   accuracy of the deployed pipeline.                         
+      224 +6. **Log errors and predictions on the server.** Prediction fa
+          +ilures are currently returned to the                          
+      225 +   browser without being logged, which hid the `torchcodec` er
+          +ror in fix 5.                                                 
+      226 +7. **Make the app load `.env` by itself.** For example, call `
+          +load_dotenv()` at startup so the                              
+      227 +   server doesn't depend on the `--env-file` flag and relative
+          + checkpoint paths work from any                               
+      228 +   folder.                                                    
+
+● Update(report.md)
+  ⎿  Added 2 lines, removed 2 lines
+      14  The app itself also had to be fixed before it could run at all:
+           environment loading, a corrupted
+      15  checkpoint, a checkpoint-format mismatch, missing static files 
+          and a broken audio loader. After the
+      16  fixes, all 30 demo samples from the test split were run end to 
+          end through the app's `/predict`
+      17 -endpoint. The app agreed with the notebook's prediction on 27 o
+         -f 30, and with calibration the                                 
+      18 -correct samples now score 89–97% instead of about 100%.        
+      17 +endpoint. The app agreed with the notebook's prediction on 27 o
+         +f 30, and with calibration 18 of                               
+      18 +the 20 correct samples now score 89–97% instead of about 100%. 
+      19  
+      20  Contents:
+      21  1. [App setup and fixes](#app-setup-and-fixes)
+
+● Update(report.md)
+  ⎿  Added 2 lines, removed 2 lines
+      172  | incorrect | 10 | 1 | 8 | 7 | 1 | 2 | 81.9% |
+      173  | all | 30 | 20 | 27 | 25 | 3 | 2 | 88.8% |
+      174  
+      175 -- **Calibration works in the app.** Correctly classified sampl
+          -es now score 89–97% instead of about                          
+      176 -  100% in the notebook. Two of them (63.1% and 66.5%) fall int
+          -o `MODERATE`.                                                 
+      175 +- **Calibration works in the app.** 18 of the 20 correctly cla
+          +ssified samples now score 89–97%                              
+      176 +  instead of about 100% in the notebook. The other two (63.1% 
+          +and 66.5%) fall into `MODERATE`.                              
+      177  - **Most mistakes are still `HIGH`.** 7 of the 10 incorrect sa
+           mples are reported at ≥ 89%, for
+      178    example Harmful Content → Safe (90–94%), Safe → Suicide (93.
+           6%) and Suicide → Safe (93.5%).
+      179    This matches the test-set finding that about half of all err
+           ors stay confidently wrong after
+
+  Ran 1 shell command (ctrl+o to expand)
+
+● report.md now covers everything from today, with a contents list at the top.
+  The new material:
+
+  - Summary: now also mentions the app fixes and the run through the app.
+  - App setup and fixes (new section): a table of the six problems in the order
+    they appeared, each with the error you saw, the cause and the fix:
+    a. .env not loaded
+    b. the corrupted Swin3D checkpoint
+    c. the fusion checkpoint holding all three models
+    d. the missing static files
+    e. the torchaudio/torchcodec audio failure
+    f. the TEMPERATURE setting
+
+    It also notes that the app runs on CPU and downloads the swin3d_t model code
+    on first start.
+  - End-to-end evaluation through the app (new section): how to run
+    eval_samples.py, the summary table, what changed after calibration, and the
+    3 videos where the app and notebook disagree, with why that happens.
+  - Limitations: the existing point about the app and notebook getting different
+    inputs now gives the measured effect (3 of 30 predictions changed). There's
+    also a new point that 30 samples are too few to measure the app's accuracy
+    on their own.
+  - Recommendations: three new items: evaluate the app on the original videos,
+    log prediction errors on the server, and have the app load .env itself.
+
+  The calibration sections from before are unchanged. The note that the
+  checkpoint was probably selected on val is still an assumption; remove it if
+  your training notebook shows otherwise.
+
+✻ Brewed for 51s · done Sunday 6:18 PM
+
+● Background shell command didn't finish before the previous session ended

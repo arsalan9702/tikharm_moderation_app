@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Multimodal Content Moderation</title>
+    <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<div class="page">
+    <header>
+        <div class="eyebrow">AI CONTENT MODERATION</div>
+        <h1>Multimodal Content Moderation</h1>
+        <p class="subtitle">Video + audio analysis using a trained multimodal fusion model.</p>
+    </header>
+
+    <main>
+        <section class="card upload-card">
+            <div id="dropZone" class="drop-zone">
+                <div class="upload-icon">↑</div>
+                <h2>Upload a video</h2>
+                <p>Drag and drop a video here, or choose a file.</p>
+                <input id="videoInput" type="file" accept="video/*" hidden>
+                <button id="chooseButton" class="button secondary">Choose Video</button>
+                <div id="fileName" class="file-name">No video selected</div>
+            </div>
+
+            <button id="analyzeButton" class="button primary" disabled>Analyze Video</button>
+            <div id="status" class="status"></div>
+        </section>
+
+        <section id="result" class="card result-card hidden">
+            <div class="result-header">
+                <div>
+                    <div class="eyebrow">PREDICTION</div>
+                    <div id="prediction" class="prediction">—</div>
+                </div>
+                <div id="confidenceBadge" class="badge">—</div>
+            </div>
+
+            <div class="confidence-block">
+                <div class="row-label">
+                    <span>Confidence</span>
+                    <strong id="confidenceValue">—</strong>
+                </div>
+                <div class="progress-track">
+                    <div id="confidenceBar" class="progress-bar"></div>
+                </div>
+            </div>
+
+            <div class="metrics">
+                <div class="metric">
+                    <span>Confidence level</span>
+                    <strong id="confidenceLevel">—</strong>
+                </div>
+                <div class="metric">
+                    <span>Entropy</span>
+                    <strong id="entropy">—</strong>
+                </div>
+                <div class="metric">
+                    <span>Frames analyzed</span>
+                    <strong id="framesUsed">—</strong>
+                </div>
+            </div>
+
+            <div class="probability-section">
+                <div class="eyebrow">CLASS PROBABILITIES</div>
+                <div id="probabilities"></div>
+            </div>
+        </section>
+    </main>
+</div>
+<script src="/static/app.js"></script>
+</body>
+</html>
